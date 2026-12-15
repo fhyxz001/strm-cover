@@ -1,0 +1,111 @@
+<!doctype html><html lang="zh"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>STRM 封面提取</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
+background:linear-gradient(135deg,#1a1b2e,#16213e 55%,#0f3460);min-height:100vh;color:#e8eaf6}
+.wrap{max-width:820px;margin:0 auto;padding:36px 18px 48px}
+h2{margin:0 0 4px;font-size:26px;letter-spacing:1px}
+.sub{color:#9aa3c7;font-size:13px;margin-bottom:22px}
+.cards{display:flex;gap:14px;margin-bottom:20px}
+.card{flex:1;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);
+border-radius:14px;padding:16px 18px;backdrop-filter:blur(6px)}
+.card .num{font-size:30px;font-weight:700;color:#7dd3fc}
+.card .lbl{color:#9aa3c7;font-size:13px;margin-top:2px}
+.panel{background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);
+border-radius:14px;padding:18px;margin-bottom:18px}
+.panel h3{margin:0 0 12px;font-size:15px;color:#c7cdf0}
+#dirs{max-height:280px;overflow:auto}
+#dirs label{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:8px;cursor:pointer}
+#dirs .toggle{cursor:pointer;width:18px;text-align:center;color:#9aa3c7;user-select:none}
+#dirs .kids{display:none}
+#dirs label:hover{background:rgba(255,255,255,.07)}
+#dirs input{width:17px;height:17px;accent-color:#38bdf8}
+#dirs .cnt{margin-left:auto;color:#9aa3c7;font-size:12px;background:rgba(255,255,255,.08);
+padding:2px 9px;border-radius:20px}
+.btns{display:flex;gap:12px;flex-wrap:wrap}
+button{padding:12px 26px;font-size:15px;border:none;border-radius:10px;cursor:pointer;
+transition:transform .1s,opacity .2s}
+button:active{transform:scale(.97)}
+.primary{background:linear-gradient(135deg,#38bdf8,#818cf8);color:#fff;font-weight:600}
+.ghost{background:rgba(255,255,255,.1);color:#e8eaf6;border:1px solid rgba(255,255,255,.2)}
+.progress{height:8px;background:rgba(255,255,255,.1);border-radius:6px;overflow:hidden;margin:14px 0 6px;display:none}
+.progress i{display:block;height:100%;background:linear-gradient(90deg,#38bdf8,#a78bfa);width:0;transition:width .4s}
+#cur{color:#9aa3c7;font-size:13px;min-height:18px}
+#log{background:rgba(0,0,0,.45);border:1px solid rgba(255,255,255,.08);border-radius:12px;
+padding:14px;height:280px;overflow:auto;white-space:pre-wrap;font-size:13px;
+font-family:Consolas,monospace;color:#86efac}
+</style></head><body><div class="wrap">
+<h2>🎬 STRM 封面提取</h2>
+<div class="sub">抽取视频非黑帧，生成同名封面 · Emby / 飞牛影视</div>
+<div class="cards">
+  <div class="card"><div class="num" id="total">-</div><div class="lbl">STRM 总数</div></div>
+  <div class="card"><div class="num" id="covered">-</div><div class="lbl">已有封面</div></div>
+  <div class="card"><div class="num" id="missing">-</div><div class="lbl">待补封面</div></div>
+</div>
+<div class="panel"><h3>选择要刮取的子目录（不勾 = 全部）</h3>
+<div id="dirs">加载目录中…</div></div>
+<div class="btns">
+<button class="primary" onclick="scan(false)">▶ 刮取选中目录</button>
+<button class="ghost" onclick="scan(false,true)">重试上次失败（<span id="failed">0</span>）</button>
+<button class="ghost" onclick="if(confirm('重新生成选中目录的全部封面？'))scan(true)">全部重做</button>
+</div>
+<div class="progress" id="prog"><i id="bar"></i></div>
+<div id="cur"></div>
+<div class="panel" style="margin-top:16px"><h3>运行日志</h3><div id="log"></div></div>
+</div>
+<script>
+async function loadDirs(){
+  const d=await (await fetch('/api/dirs')).json();
+  const box=document.getElementById('dirs');
+  if(!d.dirs.length){box.textContent='没有找到含 STRM 的目录';return;}
+  const kids={};
+  d.dirs.forEach(x=>{const p=x.path==='.'?'':x.path.split('/').slice(0,-1).join('/')||'.';
+    (kids[p]=kids[p]||[]).push(x);});
+  function render(path){
+    return (kids[path]||[]).map(x=>{
+      const name=x.path==='.'?'全部目录':x.path.split('/').pop();
+      const has=(kids[x.path]||[]).length;
+      return `<div class="node"><label style="margin-left:${x.depth*22}px">
+        ${has?`<span class="toggle" onclick="toggle(this)">▸</span>`:'<span class="toggle"></span>'}
+        <input type="checkbox" value="${x.path.replace(/"/g,'&quot;')}" onchange="cascade(this)">
+        <span>${name}</span><span class="cnt">${x.count} 个</span></label>
+        ${has?`<div class="kids">${render(x.path)}</div>`:''}</div>`;
+    }).join('');
+  }
+  box.innerHTML=render('');
+}
+function toggle(el){const k=el.closest('.node').querySelector(':scope>.kids');
+  const open=k.style.display==='block';k.style.display=open?'none':'block';
+  el.textContent=open?'▸':'▾';}
+function cascade(cb){const node=cb.closest('.node');
+  node.querySelectorAll('.kids input[type=checkbox]').forEach(i=>i.checked=cb.checked);}
+function selected(){
+  // 只传最上层勾选目录，避免父子重复
+  const all=[...document.querySelectorAll('#dirs input:checked')].map(i=>i.value);
+  return all.filter(p=>!all.some(q=>q!==p&&(q==='.'||p.startsWith(q+'/'))));
+}
+function selectedOld(){return [...document.querySelectorAll('#dirs input:checked')].map(i=>i.value);}
+async function scan(force,retry){
+  await fetch('/api/scan',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({force,retry_failed:!!retry,dirs:selected()})});
+}
+async function tick(){
+  const s=await (await fetch('/api/status')).json();
+  document.getElementById('total').textContent=s.strm_total;
+  document.getElementById('covered').textContent=s.covered;
+  document.getElementById('missing').textContent=s.strm_total-s.covered;
+  document.getElementById('failed').textContent=s.failed||0;
+  const prog=document.getElementById('prog');
+  if(s.running&&s.total){prog.style.display='block';
+    document.getElementById('bar').style.width=(s.done/s.total*100)+'%';
+    document.getElementById('cur').textContent=`正在处理 ${s.done}/${s.total}：${s.current}`;
+  }else{prog.style.display='none';document.getElementById('cur').textContent='';}
+  const log=document.getElementById('log');
+  const atBottom=log.scrollTop+log.clientHeight>=log.scrollHeight-30;
+  log.textContent=s.log.join('\n');
+  if(atBottom)log.scrollTop=log.scrollHeight;
+}
+loadDirs();setInterval(tick,1000);tick();
+</script></body></html>
