@@ -1,0 +1,22 @@
+services:
+  strm-cover:
+    build: .
+    container_name: strm-cover
+    restart: unless-stopped
+    ports:
+      - "8090:8090"
+    volumes:
+      - /vol1/1000/strm:/media
+      # 把下载解压出的 ffmpeg 静态二进制放到 NAS 的这个目录，容器直接读取
+      - /vol1/1000/ffmpeg:/opt/ffmpeg:ro
+    environment:
+      COVER_SUFFIX: ""
+      SKIP_SECONDS: "30,120,300"
+      WORKERS: "1"
+      DELAY_MIN: "3"
+      DELAY_MAX: "8"
+      # v4 风控熔断: 连续失败5个自动停(403/429立刻停); 每50个长歇60-120秒
+      MAX_CONSEC_FAIL: "5"
+      REST_EVERY: "50"
+      REST_MIN: "60"
+      REST_MAX: "120"
